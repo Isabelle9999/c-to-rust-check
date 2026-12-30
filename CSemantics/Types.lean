@@ -731,11 +731,11 @@ def heapSig : HeapFn → CType × List Param
        ⟨"n", .scalar x86_64.size false⟩])
 
 -- C11 7.21.7: the character input and output functions, by name, 7.21.8.1's
--- fread, 7.21.6's formatted ones, 7.22.4.4's exit, 7.22.1.3's and
+-- fread, 7.21.6's formatted ones, 7.22.4.4's exit, 7.22.4.1's abort, 7.22.1.3's and
 -- 7.22.1.1's string to floating conversions, and 7.12's exact functions, in
 -- double and in float
 inductive IoFn where
-  | putchar | puts | fputs | fputc | putc | getchar | getc | fgetc | fgets | fread | exit_
+  | putchar | puts | fputs | fputc | putc | getchar | getc | fgetc | fgets | fread | exit_ | abort_
   | printf | fprintf | sprintf | snprintf | scanf | fscanf | sscanf
   | strtod | strtof | atof
   | fabs | fma | sqrt | floor | ceil | trunc | round | fmod
@@ -754,6 +754,7 @@ def ioFn? : String → Option IoFn
   | "fgets"   => some .fgets
   | "fread"   => some .fread
   | "exit"    => some .exit_
+  | "abort"   => some .abort_
   | "printf"  => some .printf
   | "fprintf" => some .fprintf
   | "sprintf" => some .sprintf
@@ -790,7 +791,7 @@ def IoFn.variadic : IoFn → Bool
 def libVariadic (n : String) : Bool := (ioFn? n).any (·.variadic)
 
 -- each one's own prototype (7.21.6.1p1 to 7.21.6.7p1, 7.21.7.1p1 to
--- 7.21.7.9p1, 7.21.8.1p1, 7.22.4.4p1, 7.22.1.3p1, 7.22.1.1p1; fabs
+-- 7.21.7.9p1, 7.21.8.1p1, 7.22.4.4p1, 7.22.4.1p1, 7.22.1.3p1, 7.22.1.1p1; fabs
 -- 7.12.7.2p1, sqrt 7.12.7.5p1, ceil 7.12.9.1p1, floor 7.12.9.2p1, round
 -- 7.12.9.6p1, trunc 7.12.9.8p1, fmod 7.12.10.1p1, fma 7.12.13.1p1, each
 -- one's float form in the same clause), FILE * a
@@ -825,6 +826,7 @@ def ioSig : IoFn → CType × List Param :=
       [⟨"ptr", .ptr (.void false) false⟩, ⟨"size", .scalar x86_64.size false⟩,
        ⟨"nmemb", .scalar x86_64.size false⟩, ⟨"stream", file⟩])
   | .exit_   => (.void false, [⟨"status", int⟩])
+  | .abort_  => (.void false, [])
   | .strtod  => (.float true false, [⟨"nptr", cstr⟩, ⟨"endptr", .ptr buf false⟩])
   | .strtof  => (.float false false, [⟨"nptr", cstr⟩, ⟨"endptr", .ptr buf false⟩])
   | .atof    => (.float true false, [⟨"nptr", cstr⟩])

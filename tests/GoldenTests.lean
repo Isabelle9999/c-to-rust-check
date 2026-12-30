@@ -2409,6 +2409,8 @@ private def trapInput : Trap → Option Int
   | .convRange => none
   -- reached by runFltConv instead
   | .floatRange => none
+  -- reached by runAbort instead
+  | .aborted => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2446,7 +2448,8 @@ private def runTrapClasses : IO Unit := do
   IO.println s!"trap classes: {traps.length} reached, each with its own trap, and four accesses whose own trap the alias check leaves"
 
 -- docs/semantics.md §5.5 against Trap.j2 and j2Clause: one row per trap a
--- run can end with, its J.2 entries and their clauses, and no other row
+-- run can end with, its J.2 entries and their clauses, and no other row,
+-- none for aborted, which is defined (7.22.4.1)
 private def runUbTable : IO Unit := do
   let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
@@ -2454,7 +2457,7 @@ private def runUbTable : IO Unit := do
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
     .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .scanRange, .nullArg, .arrayArg, .overlap, .ctypeArg, .convRange, .unboundVar "x",
-    .floatRange,
+    .floatRange, .aborted,
     .notCore "c", .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -4798,10 +4801,10 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name no header of the repo's declares
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 30, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
+      "{\"schema_version\": 30, \"file\": \"t.c\", \"libs\": [\"atexit\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
-    if (e.splitOn "unknown library function abort").length < 2 then
+    if (e.splitOn "unknown library function atexit").length < 2 then
       throw (IO.userError s!"heap: libs with an unknown name: {e}")
   | .ok _ => throw (IO.userError "heap: libs with an unknown name accepted")
   IO.println "heap declarations: the four functions declared, their calls elaborated and rendered; each declaration C rejects rejected for its reason"
@@ -7555,6 +7558,86 @@ private def runEntry : IO Unit := do
     "as BadMain; exit ends the run from any depth with its status; main's return and closing brace give " ++
     "the status, a recursive call's closing brace 0; stdout, stderr and status & 255 agree with gcc and clang; calls on one stream, and " ++
     "fgets's and fread's stores and the strings puts and fputs read, are order notes")
+
+-- abort (C11 7.22.4.1): each program that calls it ends by the trap aborted
+-- on its line in both modes, with no J.2 entry and what was written before it
+-- kept, and gcc's and clang's builds at -O0 and -O2 die by SIGABRT with the
+-- same stderr; their stdout is not compared, as they do not flush it (p2). a
+-- condition not taken returns, and what is undefined before the call traps
+-- first in detection mode
+private def runAbort : IO Unit := do
+  let b (s : String) : List UInt8 := s.toUTF8.toList
+  let hdr := "#include <stdio.h>\n#include <stdlib.h>\n"
+  -- name, source, stdout, stderr, the line of the call, none where it returns 4
+  let defs : List (String × String × String × String × Option Nat) := [
+    ("main", hdr ++ "int main(void) {\n  abort();\n}", "", "", some 4),
+    ("deep", hdr ++ "static void g(int n) {\n  if (n < 0) return;\n  if (n == 0)\n    abort();\n  g(n - 1);\n  puts(\"after\");\n}\n" ++
+      "static int h(void) { g(3); return 1; }\nint main(void) { return h(); }", "", "", some 6),
+    ("loop", hdr ++ "int main(void) {\n  for (int i = 0;; i++) {\n    if (i == 3)\n      abort();\n" ++
+      "    fputc('0' + i, stderr);\n  }\n}", "", "012", some 6),
+    ("pointer", hdr ++ "static void run(void (*f)(void)) {\n  f();\n}\n" ++
+      "int main(void) {\n  run(abort);\n  return 0;\n}", "", "", some 4),
+    ("output", hdr ++ "int main(void) {\n  puts(\"out\");\n  fputs(\"err\\n\", stderr);\n  abort();\n}",
+      "out\n", "err\n", some 6),
+    ("operand", hdr ++ "int main(void) {\n  int x = 1;\n  x += (fputs(\"a\", stderr), abort(), 1);\n  return x;\n}",
+      "", "a", some 5),
+    ("blocks", hdr ++ "int main(void) {\n  int *p = malloc(4);\n  if (!p) return 1;\n  *p = 1;\n  abort();\n}",
+      "", "", some 7),
+    ("not taken", hdr ++ "int main(int argc, char **argv) {\n  (void)argv;\n  if (argc > 5)\n    abort();\n" ++
+      "  fputs(\"on\", stderr);\n  return 4;\n}", "", "on", none)]
+  for (name, src, so, se, line) in defs do
+    for d in [false, true] do
+      let (r, o) ← runMainSrc src [] [] d
+      let ok := match r, line with
+        | .trapped .aborted (some l), some n => l.line == n
+        | .done _, none => exitStatus r == some 4
+        | _, _ => false
+      if !ok || o.io.out != b so || o.io.err != b se then
+        throw (IO.userError s!"abort: {name} detect={d}: expected line {line} {repr so} {repr se}, got {repr r} {repr o.io.out} {repr o.io.err}")
+  if !Trap.aborted.j2.isEmpty then
+    throw (IO.userError s!"abort: J.2 entries {Trap.aborted.j2}")
+  -- what is undefined before the call
+  let over := hdr ++ "int main(int argc, char **argv) {\n  (void)argv;\n  int x = 2147483647;\n  x += argc;\n" ++
+    "  if (x < 0)\n    abort();\n  return 0;\n}"
+  for d in [false, true] do
+    let (r, _) ← runMainSrc over [] [] d
+    let want := if d then Trap.signedOverflow else .aborted
+    match r with
+    | .trapped t (some l) =>
+      if t != want || l.line != (if d then 6 else 8) then
+        throw (IO.userError s!"abort: overflow detect={d}: expected {repr want}, got {repr r}")
+    | _ => throw (IO.userError s!"abort: overflow detect={d}: expected {repr want}, got {repr r}")
+  let tmpDir := "/tmp/lean_abort"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  -- declared by the program itself, its render includes the real header
+  IO.FS.writeFile s!"{tmpDir}/own.c" "void abort(void);\nint f(int k) { if (k) abort(); return k; }\n"
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", s!"{tmpDir}/own.c"] }
+  if fe.exitCode != 0 then throw (IO.userError s!"abort: {fe.stderr}")
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"abort: {repr e}"))
+  if ((render vp.prog).splitOn "#include <stdlib.h>").length != 2 then
+    throw (IO.userError s!"abort: the render does not include stdlib.h: {render vp.prog}")
+  IO.FS.writeFile s!"{tmpDir}/render.c" (render vp.prog)
+  let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", s!"{tmpDir}/render.c", "-o", s!"{tmpDir}/render.o"] }
+  if cc.exitCode != 0 then throw (IO.userError s!"abort: rendered program does not compile: {cc.stderr}")
+  -- against gcc and clang; a child killed by a signal has 128 and its number
+  for (name, src, _, se, line) in defs do
+    IO.FS.writeFile s!"{tmpDir}/t.c" (src ++ "\n")
+    for (compilerPath, compilerName) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+      if !(← System.FilePath.pathExists compilerPath) then
+        throw (IO.userError s!"abort: compiler not found: {compilerPath}")
+      for opt in ["-O0", "-O2"] do
+        let cc ← IO.Process.output { cmd := compilerPath, args :=
+          #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", s!"{tmpDir}/driver", s!"{tmpDir}/t.c"] }
+        if cc.exitCode != 0 then
+          throw (IO.userError s!"abort: {name}: {compilerName} {opt} compile failed:\n{cc.stderr}")
+        let run ← IO.Process.output { cmd := "./driver", cwd := tmpDir }
+        let rc := if line.isSome then 134 else 4
+        if run.exitCode != rc || run.stderr != se then
+          throw (IO.userError s!"abort: {name}: expected {rc} {repr se}, {compilerName} {opt}={run.exitCode} {repr run.stderr}")
+  IO.println ("abort: a call ends the run by the trap aborted on its line, with no J.2 entry and the output before it kept, " ++
+    "from any call depth and through a pointer, in both modes, where gcc's and clang's builds die by SIGABRT")
 
 -- several translation units (C11 5.1.1.1, 6.2.2): a program split over two
 -- units and a header gives its value in both modes, each unit's static
@@ -11232,6 +11315,7 @@ def main : IO Unit := do
   runFltScanf
   runFormats
   runEntry
+  runAbort
   runLink
   runBitfields
   runPacked

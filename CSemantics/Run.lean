@@ -237,7 +237,7 @@ end
 -- (strtodIn), the end stored and errno when out of range; errno on a
 -- domain error of sqrt, fmod, sqrtf or fmodf (mathVal); the bytes 7.24's copying functions read and
 -- store, by strAt and strUpTo as heapCall reads them, and strcat's and
--- strncat's destination string. none for exit, nor a call that traps
+-- strncat's destination string. none for exit or abort, nor a call that traps
 def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
   | .call f args =>
       let m := seen c.mem c.env args
@@ -332,7 +332,7 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
       | some .atof, .ok [.ptr _ p] => sd true p ⟨0, none⟩
       | some .printf, _ | some .fprintf, _ | some .sprintf, _ | some .snprintf, _
       | some .scanf, _ | some .fscanf, _ | some .sscanf, _ => []
-      | some .exit_, _ | none, _ | some _, .error _ => []
+      | some .exit_, _ | some .abort_, _ | none, _ | some _, .error _ => []
       | some g, .ok vs =>
           if let some (_, e) := mathVal g vs then (if e then en else []) else
           match vs.getLast?.map (streamOf m c.files), g, vs with

@@ -812,7 +812,8 @@ def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
 -- (7.21.8.1p2). it gives nmemb when all were read, else the bytes read /
 -- size (p3): a partial element at the end is stored but not counted.
 -- exit(status) ends the run, from any call depth, with its status as
--- given (7.22.4.4p5). 7.21.6's output, formed by printfOut before any
+-- given (7.22.4.4p5). abort() ends it by the trap aborted (7.22.4.1p2),
+-- in both modes, the streams as they are. 7.21.6's output, formed by printfOut before any
 -- byte is stored: printf writes it to stdout (7.21.6.3p2) and fprintf to
 -- its stream (7.21.6.1p2), each giving the bytes written (p14), fprintf
 -- to stdin -1, nothing read, as glibc's; sprintf stores it and a null,
@@ -831,6 +832,7 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat)
     (args : List CExpr) : Except Outcome (Mem × IOState × Option Value) :=
   match g, args with
   | .exit_, [a] => do throw (.exit (toInt (← (evalDet mem env a).mapError .trapped)))
+  | .abort_, [] => throw (.trapped .aborted)
   | _, _ => do
   let vs ← (args.mapM (evalDet mem env)).mapError .trapped
   let int (v : Int) : Value := .int ⟨true, .int_⟩ v

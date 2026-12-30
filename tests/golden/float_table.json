@@ -9473,6 +9473,7 @@
     "realloc",
     "free",
     "exit",
+    "abort",
     "atof",
     "strtod",
     "strtof",

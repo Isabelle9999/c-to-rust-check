@@ -107,27 +107,26 @@ fuel: 1000000
 
 - unmarked UB: 80
 - pass, unmarked UB in detection mode: 80
-- pass: 929
+- pass: 934
 - fail: 0
-- rejected: 28
+- rejected: 23
 - trapped: 0
 - out of fuel: 1
 - resource (memory): 0
 - has_ub: 45
 - no vectors: 1
 
-pass fraction, non-UB vectors: 929/957 (97.1%)
+pass fraction, non-UB vectors: 934/957 (97.6%)
 
-pass fraction, non-UB vectors of test cases not rejected: 929/930 (99.9%)
+pass fraction, non-UB vectors of test cases not rejected: 934/935 (99.9%)
 
-test cases passing every non-UB vector: 71/72 (98.6%)
+test cases passing every non-UB vector: 72/73 (98.6%)
 
 ## Rejections
 
 | reason | test cases | vectors |
 |---|---|---|
 | RejectUnsupported(ParseError) | 1 | 8 |
-| RejectUnsupported(abort undeclared) | 1 | 5 |
 | RejectUnsupported(include <alloca.h>) | 1 | 1 |
 | RejectVLA | 2 | 9 |
 | TypeError TypeError.BadFormat "printf" "%llx: argument 2 does not have the type it takes" | 1 | 5 |
@@ -332,11 +331,11 @@ test cases passing every non-UB vector: 71/72 (98.6%)
 | 043_iso646_and_digraphs_lib | test06.json | rejected | RejectUnsupported(ParseError) |  |  |
 | 043_iso646_and_digraphs_lib | test07.json | rejected | RejectUnsupported(ParseError) |  |  |
 | 043_iso646_and_digraphs_lib | test08.json | rejected | RejectUnsupported(ParseError) |  |  |
-| bin2hex_lib | 1.json | rejected | RejectUnsupported(abort undeclared) |  |  |
-| bin2hex_lib | 2.json | rejected | RejectUnsupported(abort undeclared) |  |  |
-| bin2hex_lib | 3.json | rejected | RejectUnsupported(abort undeclared) |  |  |
-| bin2hex_lib | 4.json | rejected | RejectUnsupported(abort undeclared) |  |  |
-| bin2hex_lib | 5.json | rejected | RejectUnsupported(abort undeclared) |  |  |
+| bin2hex_lib | 1.json | pass |  | 261 |  |
+| bin2hex_lib | 2.json | pass |  | 459 |  |
+| bin2hex_lib | 3.json | pass |  | 522 |  |
+| bin2hex_lib | 4.json | pass |  | 1218 |  |
+| bin2hex_lib | 5.json | pass |  | 435 |  |
 | bitwriter_add_lib | 1.json | pass |  | 168 |  |
 | bitwriter_add_lib | 2.json | has_ub | shiftOverflow | 140 |  |
 | bitwriter_add_lib | 3.json | pass |  | 168 |  |

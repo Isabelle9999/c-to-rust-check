@@ -12,7 +12,8 @@ have an exact result are as fixed by C in `float` as in `double`. This record
 is of the constructs added so that these programs run, a step at a time: first
 those eight, then `expf`, which rejected `gaussian_kernel_lib`'s five vectors,
 one of the two marked undefined among them, then structs and unions defined
-in a block, which cost 34 vectors, each of a local of an untagged union type.
+in a block, which cost 34 vectors, each of a local of an untagged union type,
+then `abort`, which cost the five of `bin2hex_lib`.
 
 ## Decision
 
@@ -94,6 +95,33 @@ in a block, which cost 34 vectors, each of a local of an untagged union type.
   `struct S { int x; } a, b;` the same node, which was registered twice and
   so rejected. A node is now resolved once, which is also what C says: one
   specifier, one type.
+- **`abort` ends a run by a trap of its own**, `Trap.aborted`, a constructor and
+  never a string. It is an arm of `ioCall` beside `exit`'s that throws the trap,
+  so `Step`, `step?` and `step_iff` gain no case, and a call through a pointer or
+  inside an operand needs nothing new. It is no exit status: `abort` is an
+  abnormal end (7.22.4.1p2), a native run has a signal and no status, and any
+  number given for it would be one that `exit` can give too.
+- **No report says undefined.** A call of `abort` is defined C, and the traps are
+  otherwise all undefined behavior, so `Trap.j2` gives it no entry, the table of
+  `docs/semantics.md` §5.5 no row, and `crun`'s reports an outcome `abort` with
+  its location and no `trap`, `j2` or `clauses`. A reader of the reports that
+  takes `undefined` for undefined behavior stays right without knowing the name
+  of one trap. The exit code stays 5 and a function run prints
+  `TRAP Trap.aborted`, since in the semantics it is a trap. Blocks left allocated
+  are not listed, an abnormal end having no point at which they should have been
+  freed; order notes are, since which output came before it may depend on them.
+- **The C's abort is a result a translation must give.** The migration oracle
+  reads the semantics' `abort` as what a compiled C that calls it leaves, a crash
+  by SIGABRT, so the two agree. A translation that aborts too is exact. One that
+  returns has lost a check, and one that panics ends in another way, which a
+  caller can catch and which prints: both are divergences. A panic there may
+  well be what a translator meant, but accepting it would need an entry in the
+  policy with a kind of its own, whose condition is that the C's outcome is
+  `abort` and the translation's a panic. No project has declared one, and a kind
+  is added when one first does (ADR 0048).
+- The trace keeps what was written before the call. Whether `abort` flushes open
+  streams is implementation-defined (7.22.4.1p2); the native library does not, so
+  a native run may show less on stdout, never other bytes.
 
 ## Grounds
 
@@ -138,6 +166,15 @@ it so, a tag declared with an object in a `for`'s first clause (6.8.5p3), it
 is accepted as they do; where they differ, `const struct T;` in a block, it is
 rejected.
 
+C11 7.22.4.1 and 5.1.2.3p6. `runAbort` runs seven programs that call `abort` and
+one that does not, in both modes, against gcc's and clang's builds at `-O0` and
+`-O2`: each of the seven dies by SIGABRT with the stderr the semantics keeps. On
+1,000 inputs of `bin2hex_lib` the compiled C and the semantics disagree on none,
+its aborts among them. `test_abort_outcome` runs a translation that aborts, one
+that panics and one that returns where the C aborts, and reduces a divergence
+of the last kind to a reproducer, which holds the runner's bytes since the C
+leaves no state.
+
 ## Consequences
 
 Semantics version 27. The 156 vectors of `hsl_to_rgb_lib`, `hsv_to_rgb_lib`,
@@ -148,12 +185,14 @@ fifth, marked undefined, has its label: `oobDeref`, J.2 47, at the store past
 the end of an array of even size (`lib.c:19:10`). One vector marked undefined
 is left without one, which needs a variable length array. With block-scope
 tags the 34 vectors of `float2half_lib`, `half2float_lib` and `ima_parse_lib`
-pass, 929 in all with 28 rejected. The 5 of `ima_parse_lib` trap
+pass, 929 in all with 28 rejected, and with `abort` the five of `bin2hex_lib`,
+934 with 23 rejected. The 5 of `ima_parse_lib` trap
 `aliasViolation` in detection mode, since the function reads bytes through
 pointers to structs. A tag used as a struct and as a union at file scope,
 which C forbids (6.7.2.3p3), was accepted and is now rejected. No corpus
-baseline changes. A unit that includes `math.h` can no longer give a
-parameter or a local object one of the nine new names, as ADR 0043 has it
+baseline changes. A program that defined a function `abort` of its own, which C
+forbids (7.1.3p2), is now rejected. A unit that includes `math.h` can no longer
+give a parameter or a local object one of the nine new names, as ADR 0043 has it
 for `round` and `floor`: `RejectUnsupported(floorf hides the library
 function)`.
 
@@ -180,3 +219,10 @@ definition to file scope under its own tag, renamed only on a clash: fewer
 names in the document, and the silent capture above. Numbering the tags of a
 unit from 1 in order: a header's function would have another number in each
 unit that has a block tag before it, and its one type would be two.
+
+`abort` as `exit(134)`, the status a shell shows for the signal: a program that
+exits with 134 would look the same, and a run that ended abnormally would be read
+as one that returned. An outcome of `step?` beside `exit`'s instead of a trap: a
+case more in `Step`, `step?`, the runner and every proof over them, for a
+difference only the reports need. The trap reported as undefined with an empty
+list of entries: each reader would have to know that this one is not.

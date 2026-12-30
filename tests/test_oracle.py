@@ -1190,6 +1190,61 @@ def test_crun_defined_report(tmp_path: Path) -> None:
     assert (r.returncode, r.stdout) == (3, "41\n"), r.stderr
 
 
+_ABORTS = (
+    "#include <stdio.h>\n"
+    "#include <stdlib.h>\n"
+    "static int two(int a, int b) { return a - b; }\n"
+    "int f(int k) {\n"
+    "  int *p = malloc(4);\n"
+    "  if (k && p)\n"
+    "    abort();\n"
+    "  free(p);\n"
+    "  return k;\n"
+    "}\n"
+    "int main(int argc, char **argv) {\n"
+    "  (void)argv;\n"
+    '  puts("out");\n'
+    '  fputs("err\\n", stderr);\n'
+    "  if (argc > 2) two(putchar('a'), putchar('b'));\n"
+    "  return f(argc - 1);\n"
+    "}\n"
+)
+
+
+def test_crun_abort(tmp_path: Path) -> None:
+    # a run that abort ends: its own outcome in both reports, with no trap or
+    # J.2 entry, exit code 5, and the program's streams its bytes alone
+    src, o = tmp_path / "main.c", tmp_path / "o.json"
+    src.write_text(_ABORTS)
+    at = "main.c:7:5"
+    for mode in ("--defined", "--detect"):
+        for args, out in [(["x"], "out\n"), (["x", "y"], "out\nab")]:
+            r = _crun([str(src), "main", "--outcome", str(o), mode, *args])
+            assert (r.returncode, r.stdout, r.stderr) == (5, out, "err\n"), (mode, r)
+            rep = json.loads(o.read_text())
+            assert rep.pop("steps") > 0
+            want: dict[str, Any] = {"outcome": "abort", "loc": at}
+            if len(args) == 2:
+                calls = ["putchar", "putchar"]
+                want["order"] = [{"loc": "main.c:15:17", "calls": calls}]
+            assert rep == want, (mode, args)
+        # the condition not taken
+        r = _crun([str(src), "main", "--outcome", str(o), mode])
+        assert (r.returncode, r.stdout, r.stderr) == (0, "out\n", "err\n"), (mode, r)
+        assert json.loads(o.read_text())["outcome"] == "exit"
+    for opts in ([], ["--detect"]):
+        r = _crun([str(src), "f", *opts, "1"])
+        assert (r.returncode, r.stderr) == (5, ""), r
+        assert r.stdout == f"{at}: TRAP Trap.aborted\n"
+    for opts in ([], ["--defined"]):
+        r = _crun([str(src), "f", "--report", *opts, "1"])
+        assert (r.returncode, r.stderr) == (5, ""), r
+        rep = json.loads(r.stdout)
+        assert rep.pop("steps") > 0 and rep == {"outcome": "abort", "loc": at}
+        r = _crun([str(src), "f", "--report", *opts, "0"])
+        assert (r.returncode, json.loads(r.stdout)["outcome"]) == (0, "defined"), r
+
+
 _SRC_NAMES = [
     # another unit's internal h, called without its prototype
     (
@@ -7898,6 +7953,173 @@ def test_reduce_groups(tmp_path: Path) -> None:
     ]:
         d = compare_out(r, own, own._replace(own=text), "t", free=free)
         assert (d.ds, d.open) == ([line], is_open)
+
+
+# go's n says how each side ends, the c's T 0 and a translation's 1
+_ABORT_ENDS = r"""float go(int n, float x) {
+  if (n == 1) abort();
+  if (n == 2) { fputs("last", stderr); abort(); }
+  if (n == 3) { STOP abort(); }
+  if (n == 4) { if (T) abort(); return x; }
+  if (n > 100 && !T) abort();
+  return x;
+}
+"""
+
+
+def test_abort_outcome(tmp_path: Path) -> None:
+    # abort is defined: a vector whose run ends so is no undefined one, and the
+    # c's abort is what the semantics has and a translation must do
+    from battery import run_battery
+    from battery_lib import read_runner
+    from migration import (
+        Entry,
+        Input,
+        Out,
+        Side,
+        classify,
+        confirm,
+        decode,
+        find_all,
+        find_groups,
+        make_repro,
+        native_pool,
+        needs,
+        reduce_all,
+        run_native,
+        run_trans,
+    )
+
+    base = tmp_path / "corpus" / "Public-Tests" / "B01_synthetic"
+    src = (
+        "#include <stdlib.h>\n"
+        "int main(int argc, char **argv) {\n"
+        "  (void)argv;\n"
+        "  int x = 2147483645 + argc;\n"
+        "  x += argc;\n"
+        "  if (argc > 1) abort();\n"
+        "  return x & 0;\n"
+        "}\n"
+    )
+    _battery_case(
+        base,
+        "a_abort",
+        {"main.c": src},
+        # the third overflows before it, seen in detection mode
+        {
+            "1.json": {},
+            "2.json": {"argv": ["x"]},
+            "3.json": {"argv": ["x"], "has_ub": True},
+        },
+    )
+    over = src.replace("2147483645 + argc", "0")
+    vecs: dict[str, object] = {
+        "1.json": {"argv": ["x"]},
+        "2.json": {"argv": ["x"], "has_ub": True},
+    }
+    _battery_case(base, "b_abort", {"main.c": over}, vecs)
+    rows = run_battery(str(tmp_path / "corpus"), 1000, (2, 2))
+    keys = "case", "vec", "outcome", "detail", "ubres", "j2", "unmarked", "expl"
+    trap = "signedOverflow", "36"
+    end = "abort at main.c:6:17"
+    assert [tuple(r[k] for k in keys) for r in rows] == [
+        ("a_abort", "1.json", "pass", "", "no trap", "", False, ""),
+        ("a_abort", "2.json", "fail", end, *trap, True, "unexplained"),
+        ("a_abort", "3.json", "has_ub", trap[0], *trap, False, ""),
+        ("b_abort", "1.json", "fail", end, "no trap", "", False, "unexplained"),
+        ("b_abort", "2.json", "has_ub", "no trap", "no trap", "", False, ""),
+    ]
+
+    head = "float go(int n, float x);\n"
+    libs = "#include <stdio.h>\n#include <stdlib.h>\n"
+    stop = f"fputs({json.dumps(_SAYS_PANIC)}, stderr);"
+    mine, other = (
+        f"{libs}#define T {t}\n#define STOP {s}\n{_ABORT_ENDS}"
+        for t, s in ((0, ""), (1, stop))
+    )
+    c, td = _native_case(tmp_path, _SUM_RS, head, mine)
+    main = next((tmp_path / "battery").rglob("main.rs"))
+    r = read_runner(str(main), "t_lib")
+    lib = _native_lib(tmp_path / "a", other, os.path.join(c, "driver"))
+    dirs, pol = {"a/t_lib": lib}, {"float-tolerance": Entry("P1", "", 1e-6)}
+    died = Out("crash", "SIGABRT")
+    with native_pool() as procs:
+        sides = []
+        for n in (1, 2, 3, 4, 900, 5):
+            st = {"n": n, "x": 0x3F000000, "returns": 0}
+            outs = procs.submit(run_native, c, f"{n}\n3f000000\n00000000\n").result()
+            sides.append(Side(Input(f"s{n}", [], b"", st), outs))
+        ((_, _, ds),) = run_trans(r, dirs, sides, procs)
+        ask = [s for s, d in zip(sides, ds) if needs(s, [d])]
+        assert [s.x.name for s in ask] == ["s1", "s2", "s3", "s4", "s900"]
+        found = find_all(r, "t_lib", td, ask, {})
+        for s in ask:
+            f = found[s.x.name]
+            assert (f.sem.kind, f.wrong, f.did) == ("defined", "", ""), s
+            assert (f.sem.out == died) == (s.x.name != "s4"), s
+            assert s.outs[0] == f.sem.out, s
+        ds = [classify(d, found.get(s.x.name), pol) for s, d in zip(sides, ds)]
+        panic = "panic index out of bounds: the len is 2 but the index is 2"
+        assert [(d.cls, d.kind, d.ds) for d in ds] == [
+            ("agrees", "exact", []),
+            ("agrees", "exact", []),
+            ("divergence", "outcome", [("", died.says(), panic)]),
+            ("divergence", "outcome", [("", "returned", died.says())]),
+            ("divergence", "outcome", [("", died.says(), "returned")]),
+            ("agrees", "exact", []),
+        ]
+
+        # an abort that only one of the compiled c and the semantics has
+        rep = {"outcome": "abort", "loc": "go.c:1:1", "stdout": b"", "stderr": b""}
+        reps: list[tuple[Side, dict[str, Any], str]] = [
+            (sides[0], _sem_rep(1), "crash SIGABRT not returned"),
+            (sides[-1], rep, "returned not crash SIGABRT"),
+        ]
+        for side, given, wrong in reps:
+            f = find_all(r, "t_lib", td, [side], {}, lambda *_: given)[side.x.name]
+            assert f.wrong == wrong
+            assert {classify(d, f, pol).cls for d in ds} == {"semantics defect"}
+
+        # the c that aborts leaves a reproducer no state
+        gs = find_groups(r, sides, ds)
+        assert {k: [x.name for x in xs] for k, xs in gs.items()} == {
+            "panic not crash": ["s3"],
+            "crash not returned": ["s4"],
+            "returned not crash": ["s900"],
+        }
+        home = os.path.join(td, "src")
+        ps = reduce_all(r, "t_lib", home, c, dirs, {"a/t_lib": gs}, pol, {}, procs)
+    p = ps[-1]
+    assert (p.what, p.state) == (
+        "returned not crash",
+        {"n": 101, "x": 0, "returns": 0},
+    )
+    assert p.cs == [died] * 2
+    files = make_repro(r, p)
+    assert list(files) == [".json", ".bin"]
+    assert decode(r, files[".bin"], "t") == p.state
+    assert json.loads(files[".json"]) == {
+        "why": "the C leaves no state: crash SIGABRT",
+        "bits_in": {"n": "101", "x": "00000000", "returns": "00000000"},
+        "outcome": "crash SIGABRT",
+    }
+    d = tmp_path / "run"
+    d.mkdir()
+    exe, case, crate = str(d / "runner"), str(d / "case"), str(d / "crate")
+    vec = {"n": 101, "x": 0.0, "returns": 0.0}
+    (d / "v.json").write_text(json.dumps({"lib_state_in": vec, "lib_state_out": vec}))
+    dies = _says(d / "dies", _child(6), _NOT_MADE, 5)
+    made = f'cp "{d}/v.json" "$o"\n' + _says(d / "made", _MADE, "", 0)
+    for own, want in [
+        (dies, (True, "fail")),
+        (made, (False, "the C: crash SIGABRT, not returned")),
+    ]:
+        Path(exe).write_text(
+            '#!/bin/sh\nfor a; do [ "$b" = --write-json ] && o=$a; b=$a; done\n'
+            f'case "$*" in *--rust*) {made};; esac\n{own}'
+        )
+        os.chmod(exe, 0o755)
+        assert confirm(r, exe, case, crate, p) == want
 
 
 def test_reproducers(

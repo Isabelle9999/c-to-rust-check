@@ -320,12 +320,16 @@ def run_vector(
         lim = "out of fuel" if rep["limit"] == "fuel" else "resource (memory)"
         row["outcome"] = row["ubres"] = lim
         row["detail"] = f"at {rep['loc']}" if rep["loc"] else ""
-    elif kind == "exit":
+    elif kind in ("exit", "abort"):
         row["ubres"] = "no trap"
-        row["got"] = (rep["rc"], rep["stdout"], rep["stderr"])
-        diff = diffs(rep)
-        row["outcome"] = "fail" if diff else "pass"
-        row["detail"] = ", ".join(diff)
+        if kind == "abort":
+            # defined (7.22.4.1), and no state to match
+            row["outcome"], row["detail"] = "fail", f"abort at {rep['loc']}"
+        else:
+            row["got"] = (rep["rc"], rep["stdout"], rep["stderr"])
+            diff = diffs(rep)
+            row["outcome"] = "fail" if diff else "pass"
+            row["detail"] = ", ".join(diff)
         if not v["ub"]:
             # detection mode too, for the UB report
             d = _run(src, {**v, "ub": True}, fuel, name)

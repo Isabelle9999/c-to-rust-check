@@ -1182,6 +1182,9 @@ def ask_sem(src: str, text: str, at: str, run: SemRun = _run_sem) -> Sem:
     if max(len(rep["stdout"]), len(rep["stderr"])) > _BOUNDS[resource.RLIMIT_FSIZE]:
         # a native run has no more
         return Sem("limit", "output")
+    if rep["outcome"] == "abort":
+        # what read_native has of a compiled one
+        return Sem("defined", out=Out("crash", signal.SIGABRT.name))
     out = read_native(rep["status"] & 255, False, rep["stdout"], rep["stderr"])
     return Sem("defined", out=out)
 

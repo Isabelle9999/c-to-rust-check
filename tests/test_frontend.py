@@ -1142,6 +1142,7 @@ def test_std_headers(tmp_path: Any) -> None:
         "realloc",
         "free",
         "exit",
+        "abort",
         "atof",
         "strtod",
         "strtof",
@@ -1430,6 +1431,54 @@ def test_exit_decl(tmp_path: Any) -> None:
         assert result.stderr.strip().endswith(
             f"RejectUnsupported({error})"
         ), f"{src}: {result.stderr.strip()}"
+
+
+def test_abort_decl(tmp_path: Any) -> None:
+    """abort (C11 7.22.4.1): declared by stdlib.h or by the program with its own
+    prototype, any other declaration, a definition, a call with an argument and
+    one with no declaration rejected."""
+    path = tmp_path / "t.c"
+    call = "int f(int k) { if (k) abort(); return 0; }\n"
+    for head in ("#include <stdlib.h>", "void abort(void);", "void abort();"):
+        path.write_text(f"{head}\n{call}")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 0, result.stderr
+        assert "abort" in json.loads(result.stdout)["libs"], head
+    for i, (src, error) in enumerate(
+        [
+            ("int abort(void);", "abort not its 7.22.4.1 prototype"),
+            ("void abort(int);", "abort not its 7.22.4.1 prototype"),
+            ("void abort(void) { }", "definition of abort"),
+        ]
+    ):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "\nint g(void){ return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"
+    # validate's, as exit's: the count of a call's arguments, and no declaration
+    for src, error in [
+        (
+            "#include <stdlib.h>\nint f(int k) { abort(k); return 0; }\n",
+            "ArityMismatch",
+        ),
+        (call, "UnknownFunction"),
+    ]:
+        path.write_text(src)
+        result = subprocess.run(
+            ["lake", "exe", "crun", str(path), "f", "1"],
+            cwd=_ROOT,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 3, result
+        assert f'ValidationError.{error} "abort"' in result.stderr, result.stderr
 
 
 _FN_DECLS_SRC = (

@@ -8,8 +8,9 @@ naming the found and expected versions.
 
 Schema v29 → v30: `libs` may name `fabsf`, `sqrtf`, `ceilf`, `floorf`,
 `roundf`, `truncf`, `fmodf` and `fmaf` (7.12.7 to 7.12.13), which `math.h`
-declares.  `expf` (7.12.6.1), which it declares too, is a C unit of
-`frontend/lib`, as `pow` is, so never in `libs`.  No field or kind changes.
+declares, and `abort` (7.22.4.1), which `stdlib.h` declares.  `math.h`'s
+`expf` (7.12.6.1) is a C unit of `frontend/lib`, as `pow` is, so never in
+`libs`.  No field or kind changes.
 
 Schema v28 → v29: a `unop`'s `op` may be `__builtin_isnan`,
 `__builtin_isinf_sign`, `__builtin_isfinite` or `__builtin_signbit`,
@@ -85,7 +86,11 @@ front end alone changed: it emits such a tag under a fresh name, which
 defining a struct or union may have several declarators, and a tag used as a
 struct and as a union in one scope, accepted at file scope before, is
 rejected.  34 more library vectors pass, those of `float2half_lib`,
-`half2float_lib` and `ima_parse_lib`.  No baseline changes.
+`half2float_lib` and `ima_parse_lib`.  `abort` (7.22.4.1) is a step of `ioCall`
+that ends the run, from any call depth and in both modes, by a trap of its own,
+`Trap.aborted`: defined behavior, with no J.2 entry, which `crun`'s reports give
+as the outcome `abort`, never `undefined`.  A call of it was
+`RejectUnsupported(abort undeclared)`.  `bin2hex_lib`'s five vectors pass.  No baseline changes.
 
 Semantics version 25 → 26: `math.h`'s constants, classification macros
 and exact functions (C11 7.12p3 to p5, 7.12.3, 7.12.7 to 7.12.13, ADR

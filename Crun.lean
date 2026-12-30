@@ -75,7 +75,8 @@ private def reject {α : Type} (out : Option String) (code : UInt8) (msg : Strin
 
 -- --report: the run as one JSON object (ADR 0018); a defined run whose
 -- result may depend on call order lists where (ADR 0021), and the blocks it
--- left allocated (7.22.3), which are a note and not a trap. a run of main
+-- left allocated (7.22.3), which are a note and not a trap. a call of abort
+-- is defined too (7.22.4.1): the outcome abort, no trap. a run of main
 -- (isMain) ends by exit with its status, rc the one a process exits with
 private def report (file : String) (n : Nat) (r : RunResult) (structs : List CStructDef)
     (notes : List (Option Loc × List String)) (leaks : List (Option Loc × Nat))
@@ -83,8 +84,9 @@ private def report (file : String) (n : Nat) (r : RunResult) (structs : List CSt
   let loc : Option Loc → Lean.Json
     | .some l => .str (locToString file l)
     | .none   => .null
-  let ends := (if notes.isEmpty then [] else
-        [("order", Lean.toJson (notes.map fun (l, cs) => Lean.Json.mkObj [("loc", loc l), ("calls", Lean.toJson cs)]))]) ++
+  let order := if notes.isEmpty then [] else
+        [("order", Lean.toJson (notes.map fun (l, cs) => Lean.Json.mkObj [("loc", loc l), ("calls", Lean.toJson cs)]))]
+  let ends := order ++
       if leaks.isEmpty then [] else
         [("leaks", Lean.toJson (leaks.map fun (l, b) => Lean.Json.mkObj [("loc", loc l), ("bytes", Lean.toJson b)]))]
   let exit (s : Int) : List (String × Lean.Json) :=
@@ -94,6 +96,7 @@ private def report (file : String) (n : Nat) (r : RunResult) (structs : List CSt
   | .done _ =>
     if isMain then exit ((exitStatus r).getD 0)
     else [("outcome", ("defined" : Lean.Json)), ("result", renderResult file r structs), ("steps", n)] ++ ends
+  | .trapped .aborted l => [("outcome", ("abort" : Lean.Json)), ("loc", loc l), ("steps", n)] ++ order
   | .trapped t l => [("outcome", "undefined"),
       ("trap", ((toString (repr t)).splitOn " ").head!.replace "Trap." ""),
       ("j2", Lean.toJson t.j2), ("clauses", Lean.toJson (t.j2.map j2Clause)),
@@ -235,11 +238,12 @@ def main (args : List String) : IO Unit := do
       | .none   => IO.Process.exit (code r)
     if steps then IO.eprintln s!"STEPS {n}"
     let ended := match r with | .done _ | .exited _ => true | _ => false
-    -- a result another call order may change (C11 6.5.2.2p10), and the
-    -- blocks the run left allocated (7.22.3)
-    if !rep && ended then
+    -- a result another call order may change (C11 6.5.2.2p10), abort's too,
+    -- and the blocks the run left allocated (7.22.3)
+    if !rep && (ended || r matches .trapped .aborted _) then
       for (l, cs) in notes do
         IO.eprintln (withLoc prog.file l s!"order-dependent: {", ".intercalate cs}")
+    if !rep && ended then
       for (l, b) in o.leaks do
         IO.eprintln (withLoc prog.file l s!"leak: {b} bytes")
     if rep then IO.println (report prog.file n r vp.prog.structs notes o.leaks).compress

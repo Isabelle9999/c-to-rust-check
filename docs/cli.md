@@ -66,11 +66,12 @@ The second form, the entry function `main`, is the program mode below.
   detection mode. `outcome` is `defined` (with `result`, the line the run
   prints without the flag), `undefined` (with `trap`, its C11 Annex J.2
   entries `j2` and their `clauses`, `docs/semantics.md` §5.5, and `loc`),
-  or `resource` (with `limit`, `fuel` or `memory`, and `loc`); every object
-  has `steps`. A `defined` run whose result can depend on call order
-  (below) also has `order`, a list of `{loc, calls}`, and one that leaves
-  a block allocated also has `leaks`, a list of `{loc, bytes}`, one per
-  block, in block order. Exit codes are as without the flag. A program
+  `abort` (a call of `abort`, C11 7.22.4.1, which is defined behavior: with
+  `loc`, and no `trap`, `j2` or `clauses`), or `resource` (with `limit`,
+  `fuel` or `memory`, and `loc`); every object has `steps`. A `defined` or `abort` run whose result can depend on call
+  order (below) also has `order`, a list of `{loc, calls}`, and a `defined`
+  one that leaves a block allocated also has `leaks`, a list of
+  `{loc, bytes}`, one per block, in block order. Exit codes are as without the flag. A program
   rejected before the run is reported as in the table below, not as JSON.
 - `--defined` — with `--report`, the run is in defined mode, as without
   `--detect`; the report's JSON is otherwise unchanged. Without
@@ -82,9 +83,9 @@ The second form, the entry function `main`, is the program mode below.
   `argv[1]` `--fuel`. Without it, `main`'s options end at its first
   argument.
 
-A defined run whose result can depend on the order of a call and the rest
-of its expression (C11 6.5.2.2p10, `docs/semantics.md` §5.7) prints, to
-stderr before the result, `file:line:col: order-dependent: <calls>` once
+A defined run, one that `abort` ends included, whose result can depend on the
+order of a call and the rest of its expression (C11 6.5.2.2p10,
+`docs/semantics.md` §5.7) prints, to stderr before the result, `file:line:col: order-dependent: <calls>` once
 per location and calls, each call by its source name, as `--report`'s
 `order` names them; stdout and the exit code are unchanged.
 
@@ -105,7 +106,7 @@ Run-phase outcomes, matching `CSemantics/Run.lean`'s `RunResult` and
 | Outcome | stdout | exit code |
 |---|---|---|
 | `.done v` | the decimal value (or `DONE_VOID`, or `PTR <address>` for a pointer, or `{x = 1, y = 2}` for a struct, `docs/semantics.md` §5.3) | **0** |
-| `.trapped t loc` | `[file:line:col: ]TRAP <constructor>` | **5** |
+| `.trapped t loc` | `[file:line:col: ]TRAP <constructor>`; for a call of `abort`, `TRAP Trap.aborted`, the one trap that is not undefined behavior | **5** |
 | `.outOfFuel loc` | `[file:line:col: ]OUTOFFUEL` | **6** |
 | `.outOfMemory loc` | `[file:line:col: ]OUTOFMEMORY` | **8** — the allocator ran out of addresses, during the run or placing a static or an array argument before it (`docs/semantics.md` §5.2, §5.8) |
 | `.stuck c` | `STUCK` | **7** — diagnostic only; never produced for a program the pipeline accepts (`run_not_stuck`, see `docs/semantics.md` §4) |
@@ -134,6 +135,7 @@ The program and the run are kept apart:
 | `outcome` | Fields | Exit code |
 |---|---|---|
 | `exit` | `status` as given, `rc` (`status & 255`), `steps`, and `order` and `leaks` as under `--report` | `status & 255` |
+| `abort` | `loc`, `steps`, and `order` as under `--report`: a call of `abort` | **5** |
 | `undefined` | `trap`, `j2`, `clauses`, `loc`, `steps`, as under `--report` | **5** |
 | `resource` | `limit` (`fuel` or `memory`), `loc`, `steps` | **6** or **8** |
 | `stuck` | `steps` | **7** |

@@ -208,6 +208,7 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "putchar": ("int", ["int"], "7.21.7.8"),
     "puts": ("int", [_CSTR], "7.21.7.9"),
     "exit": ("void", ["int"], "7.22.4.4"),
+    "abort": ("void", [], "7.22.4.1"),
     "atof": ("double", [_CSTR], "7.22.1.1"),
     "strtod": ("double", [_CSTR, {"ptr": {"ptr": "char"}}], "7.22.1.3"),
     "strtof": ("float", [_CSTR, {"ptr": {"ptr": "char"}}], "7.22.1.3"),

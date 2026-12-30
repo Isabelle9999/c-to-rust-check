@@ -262,7 +262,7 @@ badcall-arg:       seq (badCall f n args :: rest) k  →  halt (trapped t)   (an
 badcall-mismatch:  seq (badCall f n args :: rest) k  →  halt (trapped t')  (t' = argCount f if n, else argType f)
 ```
 
-A call of one of 7.21.7's functions or of `exit`, in any of the three
+A call of one of 7.21.7's functions, of `exit` or of `abort`, in any of the three
 statement positions a call takes (`s` below: `decl x ty (call f args)`,
 `x = call f args` or `exprstmt (call f args)`), is one step: `ioCall`
 evaluates its arguments by `evalDet`, left to right in the memory a
@@ -270,7 +270,7 @@ call's are evaluated in, and halts on its outcome or continues with its
 memory, streams and value (§5.20):
 
 ```
-io-halt:      seq (s :: rest) k  →  halt o                           (ioCall = error o: a trap, or exit's status)
+io-halt:      seq (s :: rest) k  →  halt o                           (ioCall = error o: a trap, abort's among them, or exit's status)
 io-continue:  seq (s :: rest) k  →  seq rest k                       (ioCall = ok (m, io, v): mem m, io io, s's x, if any, bound to v)
 io-novalue:   seq (s :: rest) k  →  halt (trapped (noReturnValue f))  (ioCall = ok (m, io, none), s with a destination)
 ```
@@ -343,8 +343,9 @@ one step, which gives its memory and value or halts.  The library is
 and 7.21.8.1's `fread`, which also read or write the standard streams, 7.21.6's `printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf` and `sscanf`, whose
 literal formats are checked against their promoted arguments (§5.21), and
-7.22.4.4's `exit` (`ioCall`, §5.20).  `exit` ends the run from any call depth, every
-suspended caller with it, as the outcome `exit` with its status.  A library
+7.22.4.4's `exit` and 7.22.4.1's `abort` (`ioCall`, §5.20).  `exit` ends the run
+from any call depth, every suspended caller with it, as the outcome `exit` with
+its status, and `abort` as the trap `aborted`.  A library
 function written in C (§5.22), `abs` or `div` among them, is not one of
 these: it is a function of the program, linked from `frontend/lib`, and a
 call of it is called as the program's are, a frame pushed.
@@ -359,7 +360,7 @@ call of it is called as the program's are, a frame pushed.
 |---|---|
 | `.done (v : Option Value)` | Program halted normally; `v` is the return value (`.none` for void). |
 | `.exited (status : Int)` | A call of `exit` ended the run (7.22.4.4), at any call depth; `status` is its argument as given (§5.20). |
-| `.trapped (t : Trap)` | A defined-trap condition was hit; `t` names the cause (see §5). |
+| `.trapped (t : Trap)` | A defined-trap condition was hit; `t` names the cause (see §5). Each is undefined behavior but one: `.aborted` is a call of `abort` (7.22.4.1), which is defined and which no report calls undefined (§5.20). |
 | `.outOfFuel` | The fuel counter hit zero before halting. Increase fuel or check for divergence. |
 | `.outOfMemory` | An allocation would have passed the largest address, or an object is over 16 MiB, beyond any native stack (§5.2), or a printf conversion's width or precision is (§5.21), or a static's or an array argument's block cannot be placed before the run (§5.8): a resource limit, like fuel, not a trap. |
 | `.stuck (c : Config)` | `step?` returned `none` for a non-halted config. Never produced for a program `fullPipeline` accepts (`run_not_stuck`). |
@@ -383,7 +384,7 @@ with 100 000 fuel and asserts `.done`.
 A run of `main` has an exit status, `exitStatus` (`CSemantics/Run.lean`):
 an `.exited` run's status, and `main`'s return value for `.done (some v)`
 (5.1.2.2.3), its closing `}` included, which the elaborator makes
-`return 0`; a trap, fuel, the
+`return 0`; a trap, `aborted` among them, fuel, the
 memory limit and `stuck` have none.  The exit code compared with the
 native builds is `status & 255`.  A run's trace, the bytes it wrote to
 stdout and stderr, is not a field of the result: `runObs` returns it in
@@ -1043,8 +1044,10 @@ mode traps.
 
 ## 5.5 Undefined behavior table
 
-Every trap a run can end with is undefined behavior in C11, and names the
-entries of Annex J.2 it is (`Trap.j2`, `CSemantics/Runtime.lean`; ADR 0018).
+Every trap a run can end with but `aborted` is undefined behavior in C11, and
+names the entries of Annex J.2 it is (`Trap.j2`, `CSemantics/Runtime.lean`; ADR
+0018).  `aborted` is a call of `abort` (7.22.4.1), which is defined, so it has no
+entry and no row here (§5.20, ADR 0050).
 J.2 is an unnumbered list; entry n is its n-th bullet, counted in order in
 the C11 text (203 in all). The clauses are the ones J.2 cites for the
 entry. The test column is the input of `f` in
@@ -1121,14 +1124,16 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 The other `Trap` constructors (`unboundVar`, `unknownFunction`,
 `unknownLabel`, `notCore`, `unrepresentableLiteral`) are constraint
 violations or surface forms, not undefined behavior, and are rejected
-before a run; no validated program reaches them (`unknownLabel`: §5.18). A trap in a static's
+before a run; no validated program reaches them (`unknownLabel`: §5.18).
+`aborted` a program does reach, by `runAbort`, and it is defined behavior
+(§5.20). A trap in a static's
 initializer would happen in every run before it starts, and is rejected
 too (§5.8). The remaining J.2
 entries concern constructs the supported fragment does not accept
 (the library other than 7.22.3's allocation functions,
 7.21.7's character input and output, 7.21.6's formatted output,
 7.22.1's `strtod`, `strtof` and `atof`, 7.12's exact functions, in
-`double` and in `float`, `pow` and `expf` (§5.23) and `exit`, the preprocessor,
+`double` and in `float`, `pow` and `expf` (§5.23), `exit` and `abort`, the preprocessor,
 threads, variable length arrays, among others) and are out of
 scope until it does.
 
@@ -3288,10 +3293,11 @@ any call depth (C11 5.1.2.2).
 - **Buffering** is not modeled: output is recorded when the call writes
   it.  A buffer is observable only when a process ends without flushing
   it (a signal, `_exit`), which a program of the fragment reaches only
-  through undefined behavior, whose output is never compared; and stdout
+  through undefined behavior, whose output is never compared, or by `abort`,
+  below; and stdout
   and stderr are compared apart, never their interleaving, which
-  buffering changes.  So for a defined program the unbuffered trace is a
-  native run's.
+  buffering changes.  So for a defined program that does not call `abort` the
+  unbuffered trace is a native run's.
 - **Entry** (5.1.2.2.1).  `main` is `int main(void)`, `int main()` or
   `int main(int argc, char *argv[])`, `char **argv`, a typedef name and a
   parameter's top-level `const` included; `validate` rejects any other
@@ -3320,9 +3326,17 @@ any call depth (C11 5.1.2.2).
   trap, fuel, the memory limit and validation failure.  The status is kept
   as given (`exit(300)` is 300, its exit code 44).  `EXIT_SUCCESS` is 0 and
   `EXIT_FAILURE` 1, as in glibc.  Blocks left allocated at `exit` are leak
-  notes in detection mode, as at a return.  `abort`, `atexit`, `_Exit` and
+  notes in detection mode, as at a return.  `atexit`, `_Exit` and
   `quick_exit` are not declared, so a call of one is the undeclared-name
   rejection.
+  `abort()` (7.22.4.1) halts with a trap of its own, `aborted`, at the
+  program's call, from any call depth and in both modes.  It is an abnormal
+  end but a defined one, so it has no J.2 entry (§5.5), and it has no exit
+  status: a native run dies by SIGABRT.  No handler of that signal exists,
+  `signal.h` being rejected.  The trace keeps everything written before the
+  call.  Whether `abort` flushes open streams is implementation-defined (p2),
+  and the native library does not flush them, so a native run may show less
+  on stdout, as much as its buffer still held; stderr is not buffered.
 - **Standard headers.**  `frontend/include` holds `stdio.h`, `stdlib.h`,
   `string.h`, `stddef.h`, `limits.h`, `float.h`, `stdbool.h`, `stdint.h`, `errno.h`,
   `ctype.h`, `locale.h`, `iso646.h` and `math.h`, written for this repo
@@ -3490,9 +3504,11 @@ any call depth (C11 5.1.2.2).
   stderr, nothing else, and exits with `status & 255` only when the
   program exited.  The outcome file, which the program cannot write,
   gets one JSON object: `"outcome": "exit"` with `status`, `rc` (`status
-  & 255`), `steps` and any `order`, `leaks` and `wraps` notes; a trap's or a
+  & 255`), `steps` and any `order`, `leaks` and `wraps` notes; `"outcome":
+  "abort"` with `loc`, `steps` and any `order`, for a run that `abort` ends,
+  and never a trap's fields; a trap's or a
   limit's object, as `--report` writes it, for a run that ends otherwise,
-  which exits 5 for a trap, 6 for fuel, 7 for `stuck` and 8 for the
+  which exits 5 for a trap, `aborted` too, 6 for fuel, 7 for `stuck` and 8 for the
   memory limit; or `"outcome": "rejected"` with the message, for a
   program the front end or the pipeline rejects, exit code 1 to 4.  A
   program's `exit` can give each of those codes, so only the outcome file
@@ -3573,7 +3589,15 @@ and against gcc and clang at `-O0` and `-O2` run as `./driver`: one
 stdout, stderr and `status & 255`; `argv[2][3]`, past a null, traps
 `oobDeref`; five other forms of `main` are `BadMain`; two `putchar` calls
 with no order between them and a call whose `fgets` or `fread` stores what
-is read beside it are order notes (§5.7), calls on two streams none.  `runPrograms` runs every DEFINED vector of
+is read beside it are order notes (§5.7), calls on two streams none.  `runAbort` runs
+eight programs (`abort` from `main`, from a nested call, in a loop, through a
+pointer to it, after output on both streams, inside an operand, beside a block
+left allocated, and behind a condition not taken) in both modes, the first
+seven ending by `aborted` on the call's line with stderr kept and the last by
+its return, and gcc's and clang's builds at `-O0` and `-O2`, which die by
+SIGABRT with that stderr; an overflow before the call traps first in detection
+mode; and it compiles the render of a program that declares `abort` itself.
+`runPrograms` runs every DEFINED vector of
 every program-level program in both modes and gives its baseline line,
 with no trap and no leak in detection mode.  `tests/crun_test.sh` runs
 `tests/locations/entry.c` and `tests/locations/main_mode.c` as `main`:
@@ -3582,7 +3606,7 @@ code 1, a status of 261 and a trap both exit code 5 and told apart by the
 outcome file, an order note and a rejection in the outcome file, and
 `--outcome` required, `--steps` and `--report` refused.  pytest:
 `tests/test_frontend.py::test_std_headers`, `::test_std_header_rejects`,
-`::test_exit_decl`, `::test_lib_noproto_decl`, `int getchar();` accepted
+`::test_exit_decl`, `::test_abort_decl`, `::test_lib_noproto_decl`, `int getchar();` accepted
 and `long getchar();` and `int putchar();` rejected, `::test_headers_name_no_parameters`, no
 header naming a parameter and a `status` macro before `stdlib.h`, `::test_split_lines`, the lines gcc splits under
 `-isystem` read, around a header's macro in another macro's arguments too,
@@ -5552,7 +5576,7 @@ detection mode (`crun --outcome --detect`) and is left out of the pass count, it
 location listed beside its `has_ub` text and note in the results' UB
 report, the `has_ub` text being the value when it is a string, as the
 corpus uses it to describe the undefined behavior.  A vector not marked
-`has_ub` that exits also runs in detection mode, and when that run traps,
+`has_ub` that exits or aborts also runs in detection mode, and when that run traps,
 its trap, J.2 entry and location go in the UB report with `(not marked)`
 as its `has_ub` text, its outcome still the defined-mode run's; at the
 pinned commit that is `009_stack_buffer_overflow`'s
@@ -5574,11 +5598,13 @@ refused; no pattern at the pinned commit uses one of the four.  A vector
 with `env` is reported as unsupported.
 
 **Outcomes.** Each vector is one of: pass; fail, its exit code, stdout or
-stderr not the vector's; rejected, by the front end or `validate`, with the
+stderr not the vector's, or its run ended by `abort`, the detail then `abort at`
+the call's location, since no vector expects a signal; rejected, by the front end or `validate`, with the
 reason, which starts `Reject`, `TypeError` or `ValidationError`, the
 runner stopping, naming the vector and `not a rejection`, on any other,
 a front-end crash or one of `crun`'s own errors; unsupported (env);
-trapped, on a vector not marked `has_ub`; out of
+trapped, on a vector not marked `has_ub`, which a call of `abort`, being defined
+(§5.20), never is; out of
 fuel, with the fuel used; resource (memory); has_ub, for every vector
 marked so; and a test case with no vector is listed as no vectors.  The
 results give two pass fractions, over every vector not marked `has_ub`,
@@ -5679,12 +5705,12 @@ vector as the native check has it, and its exit code, stdout, the state's
 text in it, and stderr are the gcc build's byte for byte.  A last bit that
 the tolerance would hide is a fail whose detail gives both values' bits,
 `returns: 3fc00000 not gcc's 3fc00001`.  A rejection of a test case's first
-vector is the rest's too, the C being the same.  At the pinned commit 929
-vectors pass, none fails or traps, one runs out of fuel, 28 are rejected
+vector is the rest's too, the C being the same.  At the pinned commit 934
+vectors pass, none fails or traps, one runs out of fuel, 23 are rejected
 (1 of them marked `has_ub`), 45 are marked `has_ub` and run, and one test
-case, `008_long_run_lib`, has no vectors: 929/957 (97.1%) of the vectors
-not marked `has_ub` pass, 929/930 (99.9%) of those of the test cases not
-rejected, and 71/72 (98.6%) such test cases pass every one.
+case, `008_long_run_lib`, has no vectors: 934/957 (97.6%) of the vectors
+not marked `has_ub` pass, 934/935 (99.9%) of those of the test cases not
+rejected, and 72/73 (98.6%) such test cases pass every one.
 
 **Rejection reasons.** Each is in a test case's own C; none is a driver's,
 and one located in `main.c` is unexplained, below.  A `ParseError` has no
@@ -5697,8 +5723,6 @@ location, so which file it is in is not checked.
 - `RejectVLA`, 9: `031_disjoint_arrays_lib` and
   `030_mutable_buffer_overlap_extrahard_lib`, whose `int out[len]` has a
   parameter for its length (6.7.6.2p4).
-- `RejectUnsupported(abort undeclared)`, 5: `bin2hex_lib` calls `abort`
-  (7.22.4.1), which the repo's `stdlib.h` does not declare.
 
 **UB labels.** Each of the 45 vectors marked `has_ub` that run traps, with
 its J.2 entry and its location in the test case's C, not in the driver:
@@ -5898,7 +5922,10 @@ fixed address layout, so that two runs give one result.
   translation does is allowed.
 - semantics defect: the semantics gives a defined result and the compiled C
   another, or the compiled C crashes, varies or does not finish; or the trap is
-  one known to be wrong.  It is never counted against a translation.
+  one known to be wrong.  It is never counted against a translation.  A compiled
+  C that dies by SIGABRT where the semantics ends by `abort` (§5.20) is no
+  defect: that is the C's defined result, which a translation must give too, so
+  one that aborts agrees, and one that panics or returns is a divergence.
 - agrees: every bit is the C's, as on the inputs the semantics does not run,
   whatever the semantics says of the input but a trap or a defect.
 - unjudged: the translation is not the C's bit for bit, and the semantics

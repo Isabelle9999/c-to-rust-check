@@ -353,7 +353,7 @@ private partial def armSet (ss : List CStmt) : List CStmt := ss.flatMap fun s =>
 end
 
 -- the real header declaring a library name: a function, a stream or errno;
--- exit is stdlib.h's (7.22.4.4), as strtod, strtof and atof are, and 7.12's
+-- exit and abort are stdlib.h's (7.22.4.4, 7.22.4.1), as strtod, strtof and atof are, and 7.12's
 -- functions math.h's, though ioFn? names them; the library's checks none; the
 -- copying functions string.h's, though heapFn? names them
 private def libHeader (n : String) : Option String :=
@@ -364,7 +364,7 @@ private def libHeader (n : String) : Option String :=
   else if ["memchr", "memcmp", "memcpy", "memmove", "memset", "strcat", "strchr", "strcmp",
       "strcpy", "strcspn", "strlen", "strncat", "strncmp", "strncpy", "strrchr", "strspn",
       "strstr"].contains n then some "string.h"
-  else if n == "exit" || (heapFn? n).isSome ||
+  else if n == "exit" || n == "abort" || (heapFn? n).isSome ||
       ["abs", "labs", "llabs", "div", "ldiv", "lldiv", "atoi", "atol", "atoll", "strtol", "strtoll",
         "strtoul", "strtoull", "strtod", "strtof", "atof"].contains n then some "stdlib.h"
   else if ["fabs", "fma", "sqrt", "floor", "ceil", "trunc", "round", "fmod", "pow", "expf",

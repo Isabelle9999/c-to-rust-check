@@ -612,6 +612,7 @@ inductive Trap where
   | ctypeArg                                  -- detection mode: a character handling function's argument neither EOF nor representable as unsigned char (7.4p1)
   | convRange                                 -- detection mode: a conversion function's result that its type cannot represent (7.22.1p1)
   | floatRange                                -- detection mode: a floating value converted to an integer type that cannot represent its integer part, or an infinity or NaN (6.3.1.4p1)
+  | aborted                                   -- a call of abort (7.22.4.1): defined behavior, no undefined one
   deriving Repr, BEq
 
 -- the trap a use of an indeterminate value read from o is
@@ -621,7 +622,8 @@ def Indet.trap : Indet → Trap
   | .realloc => .reallocIndet
 
 -- the C11 Annex J.2 entries a trap is, counting J.2's bullets in order
--- (ADR 0018); empty for traps no validated program reaches at run time
+-- (ADR 0018); empty for aborted, which is defined behavior (7.22.4.1), and
+-- for traps no validated program reaches at run time
 def Trap.j2 : Trap → List Nat
   | .divByZero | .modByZero => [45]
   | .shiftOverflow => [51]
@@ -657,6 +659,7 @@ def Trap.j2 : Trap → List Nat
   | .doubleFree | .invalidFree => [179]
   | .mallocIndet => [180]
   | .reallocIndet => [181]
+  | .aborted => []
   | .unboundVar _ | .notCore _ | .unknownFunction _ | .unknownLabel _
   | .unrepresentableLiteral _ _ _ => []
 
