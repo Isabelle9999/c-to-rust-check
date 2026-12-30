@@ -342,3 +342,46 @@ def test_lib_notices() -> None:
                 data += struct.pack(">d", x)
         got = (len(data) // 8, hashlib.sha256(data).hexdigest())
         assert got == want, unit
+
+
+# every call's name in a golden's node
+def _called(node: object) -> set[str]:
+    if isinstance(node, list):
+        return set().union(*map(_called, node))
+    if not isinstance(node, dict):
+        return set()
+    own = {node["name"]} if node.get("kind") == "call" else set()
+    return own.union(*map(_called, node.values()))
+
+
+def test_lib_coverage_programs() -> None:
+    goldens = {}
+    for name in ("block_tags", "float_shade", "float_blur"):
+        with open(os.path.join(_GOLDENS, f"{name}.json")) as f:
+            goldens[name] = json.load(f)
+
+    # calls in the programs' own functions, a library unit's left out
+    calls: set[str] = set()
+    for g in goldens.values():
+        calls |= _called([fn for fn in g["functions"] if "file" not in fn["loc"]])
+    want = {"fabsf", "sqrtf", "ceilf", "floorf", "roundf", "truncf"}
+    want |= {"fmodf", "fmaf", "expf", "abort"}
+    assert want <= calls, sorted(want - calls)
+
+    # a struct and a name for each tag a block defines, one more untagged
+    tags = goldens["block_tags"]
+    structs = {s["name"] for s in tags["structs"]}
+    blocks = sorted(tags["names"][s] for s in structs if s in tags["names"])
+    assert blocks == ["arm", "arm", "cell", "node", "pair", "pair", "step", "tally"]
+    assert "cell" in structs
+    assert sum(s.startswith("__anon_s") for s in structs) == 1
+
+    # every vector defined, some with a nonzero status
+    for name in ("float_shade", "float_blur"):
+        for suffix in (".ub.txt", ".resource.txt"):
+            assert not os.path.exists(os.path.join(_BASELINE, name + suffix)), name
+        with open(os.path.join(_BASELINE, f"{name}.txt")) as f:
+            rows = [ln.rstrip("\n").split("\t") for ln in f if not ln.startswith("#")]
+        vecs = os.listdir(os.path.join(_CORPUS, name, "vectors"))
+        assert [os.path.basename(p) for p, _ in rows] == sorted(vecs), name
+        assert {r.split(";")[0] for _, r in rows} == {"rc=0", "rc=1", "rc=2", "rc=3"}

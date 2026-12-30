@@ -980,7 +980,13 @@ Tests: `tests/locations/block_tags.c` (`runBlockTags`): 13 cases with gcc's
 and clang's values at `-O0` and `-O2`, in both modes, by the source and by
 the elaborated render read back, and 13 programs C rejects, each for its
 reason; `tests/test_frontend.py::test_block_tags`, the tags emitted, and
-`::test_block_tag_rejects`, each rejection at its place.
+`::test_block_tag_rejects`, each rejection at its place.  The corpus
+program `block_tags`, on 105 inputs: a `struct pair` of other members in
+each of two sibling blocks, a `struct cell` that hides the file's, whose
+size and members are back after the block, an untagged union over an
+`unsigned int`'s bytes, a list node that points to its own type, a type of
+a loop's body, one of a `switch`'s body beside another in one of its arms,
+and a static of a block's type that counts calls.
 
 **Not yet supported**: a typedef in a block (`RejectUnsupported(Typedef)`);
 a tag alone in a `for`'s first clause (`RejectUnsupported(Struct)`,
@@ -3649,7 +3655,10 @@ conversions, `float_stats`, a summary of the numbers scanf reads, and
 `float_calc`, a calculator over `strtod` and `strtof`, ten each.  With
 `math.h` (§5.23): `float_roots`, a solver of quadratics read from stdin,
 `float_round`, the ways to make a number whole and `fmod` side by side,
-and `float_powers`, a table of `pow`, ten each.
+`float_powers`, a table of `pow`, `float_shade`, a colour converter on the
+`float` functions, and `float_blur`, a row smoothed by weights from `expf`,
+ten each.  `float_blur` calls `abort` when no weight is above 0, which no
+vector reaches, since a vector that dies by a signal is RESOURCE.
 
 **Not yet supported**: environment variables (`getenv` is not declared;
 a vector with `env` is reported as not supported); `max_align_t`, which
@@ -5428,15 +5437,15 @@ prototypes, and the declarations rejected, `test_float_math_decls`,
 those of each `float` form, and `test_expf_unit`, `expf`'s, and what a use
 of it links.
 
-The corpus has nine floating programs, each run by `scripts/lean_diff.sh`
+The corpus has eleven floating programs, each run by `scripts/lean_diff.sh`
 against the five builds.  Three read or print floating values,
 `float_table` and `float_stats` (§5.21) and `float_calc` (§5.22), whose
 operators give infinities by overflow and by division by zero and, with
 `-f`, results narrowed to `float` after each operation.
 
-Three are on `math.h`, program-level with ten vectors each, every result
-printed by `%.17g` and `%a`.  `float_roots` solves the quadratic whose
-coefficients each line of stdin gives.  It forms the discriminant with
+Five are on `math.h`, program-level with ten vectors each, every result
+printed by `%a` and by `%.17g`, or `%.9g` for a `float`.  `float_roots`
+solves the quadratic whose coefficients each line of stdin gives.  It forms the discriminant with
 each product's rounding error added back by `fma`: 7.5625 and 2^-102
 where plain products give 0, and so two roots and not one.  `sqrt`'s
 `EDOM` tells that there is no real root, `signbit` which sum does not
@@ -5457,6 +5466,22 @@ each exponent of a range: whole and fractional ones, a negative base,
 overflows of both signs, each `ERANGE` with `HUGE_VAL` or `-HUGE_VAL`,
 powers that round to 0, `ERANGE` too, subnormal results, which leave
 `errno` at 0, and a base one last place above 1 to exponents up to 1e16.
+`float_shade`, `driver [-s STEPS] H,S,L...`, turns a colour's hue,
+saturation and lightness into red, green and blue by `fabsf`, `fmodf` and
+`floorf`, puts each part on a scale by `truncf`, `roundf` and `ceilf`,
+takes its `sqrtf`, and makes the three a vector of length 1 by `fmaf` and
+`sqrtf`, beside the square root's error by `fmaf`: halves of both signs,
+scaled parts and hues past 2^23, a hue of -1e-30, which rounds up to 360,
+zeros of both signs, a subnormal part, a grey, which has no hue and so
+takes an infinite one, scaled parts that overflow to either infinity, and
+the `EDOM` of `fmodf` for an infinite hue and of `sqrtf` for a part below
+0.
+`float_blur`, `driver SIZE RADIUS`, smooths the numbers on stdin with
+weights that `expf` gives, each printed with its bits, which an untagged
+union in a block reads: `expf` of zeros of both signs, a subnormal result,
+which leaves `errno` at 0, results that underflow to 0 and overflow, each
+`ERANGE`, an infinite radius, distances of halves, a row past 2^23, and a
+radius of -0 and a number out of `float`'s range, both refused.
 None prints a NaN an operation gave, whose sign the compilers may choose
 differently, nor a classification's value, which C leaves open when true.
 

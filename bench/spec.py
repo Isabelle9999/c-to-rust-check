@@ -615,4 +615,9 @@ PROGRAMS = [
         "float_bytes",
         [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
     ),
+    # the value mod 3, unsigned, picks the switch's arm
+    (
+        "block_tags",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
 ]

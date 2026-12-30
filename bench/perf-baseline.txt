@@ -14,6 +14,7 @@ base64_parse              434      211.0
 bin_search                 26      202.0
 bitfield_flags            300      209.0
 block_scopes               59      201.8
+block_tags                294      272.8
 buf_shift                1693      264.5
 buffer_grow               434      211.0
 byte_rows                  30      326.9
@@ -38,12 +39,14 @@ fact_rec                    8      200.1
 ffs32                      47      200.9
 ffs_linear                169      201.9
 flex_buffer                36      205.8
+float_blur                766      336.1
 float_bytes                94      221.1
 float_calc               1426      248.2
 float_convert              59      214.3
 float_powers             2405      718.1
 float_roots               606      596.6
 float_round               809      646.8
+float_shade              2269      293.6
 float_stats               315      242.7
 float_sums                756      214.7
 float_table              1144      282.6
@@ -123,4 +126,4 @@ ub_arith                   11      200.9
 utf8_check                152      211.0
 vec_ops                   715      209.1
 weekday                    18      201.5
-TOTAL                       -    26283.3
+TOTAL                       -    27185.8
