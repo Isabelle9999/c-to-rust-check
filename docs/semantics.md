@@ -3187,6 +3187,8 @@ translation units, which the front end links by name into one program
   given value is an integer literal; any other constant expression is
   compared as spelled, so `int b[1 + 2]` and `int b[3]` make two tags (not
   supported).  The renaming repeats until nothing changes.
+  Enumerations are compared before the structs whose members they are, and
+  apart from them: a block's `enum T` and the file's `struct T` are two tags.
   A tag declared in a block (§5.3) has its `tag_k` before the units are
   merged, given by its place in its file, so a function in a header two
   units include has one name for its type in both, and the merge finds the
@@ -3255,7 +3257,9 @@ and where one unit has two alike, in either unit, the value and the false
 `aliasViolation` of the list below; and calls and reads through a header's
 two untagged structs alike, with one more alike in either unit or in a
 third, at gcc's and clang's values in both modes, two of one unit still
-`aliasViolation` and `NotAssignable` whatever an earlier unit has.
+`aliasViolation` and `NotAssignable` whatever an earlier unit has; and a
+header's struct with a member of an untagged enumeration, and a block's
+`enum T` beside a `struct T` where the other unit has either, at those values.
 `oracleCases`
 gains 12 programs against gcc and clang, 6 accepted (a forward call,
 mutual recursion, a block-scope prototype, static and static inline

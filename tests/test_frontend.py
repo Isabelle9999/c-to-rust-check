@@ -3571,6 +3571,7 @@ _TWO_INTS = "struct T { int v; int w; }"
 _TWO_ANON = "struct { int v; int w; }"
 _ALIKE_HEADER = "typedef struct { W v; int w; } A;\ntypedef struct { W v; int w; } B;\n"
 _ALIKE_INC = '#include "h.h"\n'
+_ENUM_MEMBER = "typedef enum { P, Q } E; typedef struct { int v; E e; } A;"
 _ALIKE_TAGS = [
     # 6.2.7p1: alike at two places, in two blocks or one at file scope
     (
@@ -3661,6 +3662,17 @@ _ALIKE_TAGS = [
         f"#define W int\n{_ALIKE_INC} void f(void) {{ A a; }}",
         f"#define W long\n{_ALIKE_INC} void g(void) {{ A b; {_TWO_ANON} c; {_TWO_ANON} d; }}",
         {"a": "__anon_s0", "b": "__anon_s2", "c": "__anon_s0", "d": "__anon_s1"},
+    ),
+    # a member of an untagged enumeration, alike in both or not
+    (
+        f"{_ENUM_MEMBER} void f(void) {{ A a; }}",
+        f"{_ENUM_MEMBER} void g(void) {{ A b; }}",
+        {"a": "__anon_s0", "b": "__anon_s0"},
+    ),
+    (
+        f"{_ENUM_MEMBER} void f(void) {{ A a; }}",
+        f"{_ENUM_MEMBER.replace('Q', 'R')} void g(void) {{ A b; }}",
+        {"a": "__anon_s0", "b": "__anon_s1"},
     ),
     # two of a block are two
     (

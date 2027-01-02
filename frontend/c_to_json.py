@@ -1543,9 +1543,37 @@ class Exporter:
             s: dict[str, str] = {}
             e: dict[str, str] = {}
             c: dict[str, str] = {}
+            # a struct and an enumeration may share a tag in two scopes
             apart: set[str] = set()
+            eapart: set[str] = set()
             while True:
-                state = (dict(s), dict(e), dict(c), set(apart))
+                state = (dict(s), dict(e), dict(c), set(apart), set(eapart))
+                # first, as a struct's member may be one
+                for tag, ms in part["enums"].items():
+                    if tag in eapart:
+                        continue
+                    body = _members(_retag(ms, s, e, c))
+                    if tag.startswith("__anon"):
+                        hit = e.get(tag) or next(
+                            (
+                                t
+                                for t, x in pe.items()
+                                if t.startswith("__anon") and _members(x) == body
+                            ),
+                            None,
+                        )
+                        if hit is not None and _members(pe[hit]) == body:
+                            e[tag] = hit
+                            continue
+                        e.pop(tag, None)
+                    elif tag in pe:
+                        if _members(pe[tag]) == body:
+                            continue
+                        e[tag] = fresh(tag, tags)
+                    eapart.add(tag)
+                    for m in ms:
+                        if m["name"] in consts:
+                            c[m["name"]] = fresh(m["name"])
                 for tag, d in part["structs"].items():
                     if tag in apart:
                         continue
@@ -1612,32 +1640,7 @@ class Exporter:
                         if tag in ps:
                             s[tag] = fresh(tag, tags)
                     apart.add(tag)
-                for tag, ms in part["enums"].items():
-                    if tag in apart:
-                        continue
-                    body = _members(_retag(ms, s, e, c))
-                    if tag.startswith("__anon"):
-                        hit = e.get(tag) or next(
-                            (
-                                t
-                                for t, x in pe.items()
-                                if t.startswith("__anon") and _members(x) == body
-                            ),
-                            None,
-                        )
-                        if hit is not None and _members(pe[hit]) == body:
-                            e[tag] = hit
-                            continue
-                        e.pop(tag, None)
-                    elif tag in pe:
-                        if _members(pe[tag]) == body:
-                            continue
-                        e[tag] = fresh(tag, tags)
-                    apart.add(tag)
-                    for m in ms:
-                        if m["name"] in consts:
-                            c[m["name"]] = fresh(m["name"])
-                if (s, e, c, apart) == state:
+                if (s, e, c, apart, eapart) == state:
                     break
             for tag in set(s) & set(self._places):
                 self._places[s[tag]] |= self._places[tag]
@@ -1650,7 +1653,7 @@ class Exporter:
                         "name": s.get(tag, tag),
                     }
             for tag, ms in part["enums"].items():
-                if tag in apart:
+                if tag in eapart:
                     pe[e.get(tag, tag)] = [
                         {**_retag(m, s, e, c), "name": c.get(m["name"], m["name"])}
                         for m in ms

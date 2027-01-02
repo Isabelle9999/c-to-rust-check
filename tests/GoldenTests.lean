@@ -7804,6 +7804,24 @@ private def runLink : IO Unit := do
         ("b.c", int ++ inc ++ gs), ("c.c", int ++ ext ++ inc ++ "int h(void) { A a = {3, 2}; return ga(&a); }")] [] d with
     | .done (some (.int _ 132)) => pure ()
     | r => throw (IO.userError s!"link: untagged in three units detect={d}: expected 132, got {repr r}")
+  -- a header's struct with a member of an untagged enumeration is one type;
+  -- a block's enum T beside the file's struct T (6.2.1p4) is neither the
+  -- other unit's enum T nor its struct T; gcc and clang give the values
+  let eh := "typedef enum { P, Q } E;\ntypedef struct { int v; E e; } A;\nint g(A *q);\nint gv(void *q);"
+  let eg := "int g(A *p) { return p->v * 10 + (int)p->e; }\n" ++
+    "int gv(void *q) { A *p = q; A b = *p; return b.v * 10 + (int)p->e; }"
+  let et := "struct T { long v; int w; };\n" ++
+    "int g(void) { int r; { enum T { X = 2 } x = X; r = (int)x; } struct T t = {0, 1}; return r * 16 + (int)sizeof t + t.w; }"
+  for (a, b, v) in [
+      (inc ++ "int f(void) { A a = {3, Q}; return g(&a); }", inc ++ eg, (31 : Int)),
+      (inc ++ "int f(void) { A a = {3, Q}; return gv(&a); }", inc ++ eg, 31),
+      ("int g(void);\nenum T { X = 1, Y = 7 };\nint f(void) { return X * 1000 + g(); }", et, 1049),
+      ("int g(void);\nstruct T { int v; };\nint f(void) { return (int)sizeof(struct T) * 100 + g(); }", et, 449)] do
+    for d in [false, true] do
+      match ← runSrcs [("h.h", eh), ("a.c", a), ("b.c", b)] [] d with
+      | .done (some (.int _ v')) =>
+        if v' != v then throw (IO.userError s!"link: {a} | {b} detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"link: {a} | {b} detect={d}: expected {v}, got {repr r}")
   -- two of one unit alike are two (6.7.2.3p5), whatever an earlier unit has:
   -- a read through the other is undefined (6.5p7), an assignment invalid
   let o := "int o(void) { " ++ un ++ " s = {1, 2}; return s.v; }"
