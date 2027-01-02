@@ -1420,6 +1420,10 @@ class Exporter:
             stack = [unit[3]]
             while stack:
                 n = stack.pop()
+                # 6.7.5, which no layout here follows
+                if getattr(n, "align", None):
+                    self._path = unit[0]
+                    self._reject(n.coord, "RejectUnsupported(_Alignas)")
                 if isinstance(n, c_ast.ID) and n.name in _LIB_C and n.name not in own:
                     p = os.path.join(_LIB, _LIB_C[n.name])
                     if all(u[0] != p for u in units):

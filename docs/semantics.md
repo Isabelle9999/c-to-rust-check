@@ -1002,7 +1002,9 @@ a tag alone in a `for`'s first clause (`RejectUnsupported(Struct)`,
 do; a tag alone with a qualifier or a storage class in a block, on whose
 meaning gcc and clang differ (`const struct T;`); in a block, a struct's
 member or not, an enumeration whose tag another in the file has, or with a
-constant that hides or repeats a name (6.2.1p4), which C allows.  Not checked: C rejects an
+constant that hides or repeats a name (6.2.1p4), which C allows; `_Alignas`
+(6.7.5), on a member or an object, in a block or not
+(`RejectUnsupported(_Alignas)`).  Not checked: C rejects an
 object or a `sizeof` of a tag completed only later in the scope, which is
 read here as the finished type.  Also not yet supported: anonymous
 members (rejected by the front end),

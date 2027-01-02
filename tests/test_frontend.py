@@ -3816,6 +3816,27 @@ _BLOCK_TAG_REJECTS = [
         "int f(void) {\n#pragma pack(1)\n  struct T { int x; } a = {1}; return a.x; }",
         "2:9: RejectUnsupported(pragma here)",
     ),
+    # 6.7.5: a member's or an object's own alignment
+    (
+        "struct T { char c; _Alignas(8) int x; };",
+        "1:36: RejectUnsupported(_Alignas)",
+    ),
+    (
+        "int f(void) { struct T { char c; _Alignas(8) int x; } t; return (int)sizeof t; }",
+        "1:50: RejectUnsupported(_Alignas)",
+    ),
+    (
+        "int f(void) { union { _Alignas(8) char b[3]; int i; } u = {{5}}; return u.b[0]; }",
+        "1:40: RejectUnsupported(_Alignas)",
+    ),
+    (
+        "int f(void) { _Alignas(8) char b[8]; b[0] = 1; return b[0]; }",
+        "1:32: RejectUnsupported(_Alignas)",
+    ),
+    (
+        "int f(void) { return 0; }\nstatic _Alignas(double) int g;",
+        "2:29: RejectUnsupported(_Alignas)",
+    ),
 ]
 
 
